@@ -6,14 +6,16 @@
 <title>Cube Clock</title>
 <link rel="icon" type="image/png" href="Rubiks_cube.png">
 <style>
-:root{--bg:#14171c;--card:#1e232b;--fg:#eef1f5;--mut:#8b95a5;--acc:#4da3ff;--bad:#ff5d5d;--ok:#4cd07d}
-@media(prefers-color-scheme:light){:root{--bg:#f1f3f7;--card:#fff;--fg:#1a1e25;--mut:#667085}}
+:root{--bg:#14171c;--card:#1e232b;--fg:#eef1f5;--mut:#8b95a5;--acc:#4da3ff;--bad:#ff5d5d;--ok:#4cd07d;color-scheme:dark}
+:root[data-theme="light"]{--bg:#f1f3f7;--card:#fff;--fg:#1a1e25;--mut:#667085;color-scheme:light}
+@media(prefers-color-scheme:light){:root:not([data-theme]){--bg:#f1f3f7;--card:#fff;--fg:#1a1e25;--mut:#667085;color-scheme:light}}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
 main{max-width:960px;margin:0 auto;padding:12px}
 h1{font-size:1.1rem;margin:4px 0 10px;color:var(--mut)}
 .brand{display:flex;align-items:center;justify-content:center;gap:10px;text-align:center}
 .brand img{width:36px;height:36px;object-fit:contain}
+.theme-row{display:flex;justify-content:flex-end;margin-bottom:8px}
 .card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:14px}
 #scr{font:600 1.35rem/1.5 ui-monospace,Menlo,Consolas,monospace;text-align:center;letter-spacing:.04em}
 #timer{font:700 min(22vw,9rem)/1.1 ui-monospace,Menlo,Consolas,monospace;text-align:center;padding:28px 0;cursor:pointer;user-select:none;touch-action:manipulation;border-radius:10px}
@@ -52,6 +54,7 @@ input{background:transparent;border:1px solid var(--mut);border-radius:8px;paddi
 <body>
 <main>
 <h1 class="brand"><img src="Rubiks_cube.png" alt=""><span>Cube Clock</span></h1>
+<div class="theme-row"><button class="g" id="theme-toggle" type="button">Theme: Default</button></div>
 <div class="card">
   <div id="scr"></div>
   <div id="img"></div>
@@ -96,31 +99,71 @@ input{background:transparent;border:1px solid var(--mut);border-radius:8px;paddi
 
 <script type="module">
 import "https://cdn.cubing.net/v0/js/cubing/twisty";
-import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getDatabase,ref,push,set,update,remove,onValue} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
-import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-
-/* ===== FIREBASE CONFIG ===== */
-const firebaseConfig = {
-  apiKey: "AIzaSyCBaWByAJnLLnR-NVqSaIa7VXlgVW6pf3I",
-  authDomain: "o-hopmore-cube-timer.firebaseapp.com",
-  databaseURL: "https://o-hopmore-cube-timer-default-rtdb.firebaseio.com",
-  projectId: "o-hopmore-cube-timer",
-  storageBucket: "o-hopmore-cube-timer.firebasestorage.app",
-  messagingSenderId: "958937473942",
-  appId: "1:958937473942:web:b098e546adafded6b373b7",
-  measurementId: "G-M04H8XGWC9"
-};
-/* ================================================================ */
 
 const NAMES=["Julie","Rod","Alex","Katie","Chris","Hannah","Nick","Rachel"];
 const $=id=>document.getElementById(id);
-const configured=firebaseConfig.apiKey!=="YOUR_API_KEY";
-let db,auth;
-if(configured){const app=initializeApp(firebaseConfig);db=getDatabase(app);auth=getAuth(app);}
-
-let cur=NAMES[0], me=null, times=[], unsub=null, pending=null;
+const WORKER_URL="https://cubeclock-api-proxy.hopgoodconsulting.workers.dev";
+const SESSION_KEY="cube-clock-auth";
+let authSession=null;
+try{authSession=JSON.parse(localStorage.getItem(SESSION_KEY)||"null")}catch{}
+const themeModes=["Default","Light Mode","Dark Mode"];
+const themeButton=$("theme-toggle");
+let themeIndex=0;
+try{
+  const savedTheme=themeModes.indexOf(localStorage.getItem("cube-timer-theme"));
+  if(savedTheme>=0)themeIndex=savedTheme;
+}catch{}
+function updateTheme(){
+  const mode=themeModes[themeIndex];
+  if(mode==="Default")delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme=mode==="Light Mode"?"light":"dark";
+  themeButton.textContent=`Theme: ${mode}`;
+  themeButton.setAttribute("aria-label",`Color scheme: ${mode}. Click to switch.`);
+}
+themeButton.addEventListener("click",()=>{
+  themeIndex=(themeIndex+1)%themeModes.length;
+  updateTheme();
+  try{localStorage.setItem("cube-timer-theme",themeModes[themeIndex])}catch{}
+});
+updateTheme();
+let cur=NAMES[0], me=null, times=[], pollTimer=null, listenVersion=0, pending=null;
 const mail=n=>n.toLowerCase()+"@cubetimer.app";
+
+function persistSession(){
+  try{localStorage.setItem(SESSION_KEY,JSON.stringify(authSession))}catch{}
+}
+function clearSession(){
+  authSession=null;
+  try{localStorage.removeItem(SESSION_KEY)}catch{}
+}
+async function workerRequest(path,{method="GET",body,authenticated=true,retry=true}={}){
+  const headers=new Headers();
+  if(body!==undefined)headers.set("Content-Type","application/json");
+  if(authenticated&&authSession?.idToken)headers.set("Authorization",`Bearer ${authSession.idToken}`);
+  const response=await fetch(WORKER_URL+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const text=await response.text();
+  let data=null;
+  try{data=text?JSON.parse(text):null}catch{}
+  if(response.status===401&&authenticated&&retry&&authSession?.refreshToken){
+    try{await refreshSession()}catch(error){clearSession();throw error}
+    return workerRequest(path,{method,body,authenticated,retry:false});
+  }
+  if(!response.ok){
+    const error=new Error(data?.message||data?.error||`Request failed (${response.status}).`);
+    error.code=data?.code;
+    throw error;
+  }
+  return data;
+}
+async function refreshSession(){
+  const email=authSession.email;
+  const refreshed=await workerRequest("/auth/refresh",{
+    method:"POST",body:{refreshToken:authSession.refreshToken},authenticated:false
+  });
+  authSession={...refreshed,email};
+  persistSession();
+}
+const timeEndpoint=(name,id)=>`/times/${encodeURIComponent(name)}${id?`/${encodeURIComponent(id)}`:""}`;
 
 /* ---------- formatting ---------- */
 function fmt(ms){
@@ -190,7 +233,10 @@ function stop(){
 function trySave(){
   if(!pending)return;
   if(me===pending.name){
-    save(pending.name,pending.ms);msg(`Saved ${fmt(pending.ms)} for ${pending.name} ✔`);pending=null;
+    const completed=pending;pending=null;
+    save(completed.name,completed.ms)
+      .then(()=>msg(`Saved ${fmt(completed.ms)} for ${completed.name} ✔`))
+      .catch(e=>{pending=completed;msg("Save failed: "+e.message)});
   }else msg(`Time ${fmt(pending.ms)} not saved – sign in as ${pending.name} below to save it.`);
 }
 const typing=e=>/INPUT|TEXTAREA/.test(e.target.tagName);
@@ -216,16 +262,27 @@ addEventListener("pointerup",()=>{
 $("newscr").onclick=newScramble;
 
 /* ---------- database ---------- */
-const col=n=>ref(db,"times/"+n);
-const save=(n,ms)=>set(push(col(n)),{t:ms,d:Date.now()}).catch(e=>msg("Save failed: "+e.message));
+async function save(n,ms){
+  await workerRequest(timeEndpoint(n),{method:"POST",body:{t:ms,d:Date.now()}});
+  await listen();
+}
 function listen(){
-  if(unsub)unsub();
-  if(!configured){render();return}
-  unsub=onValue(col(cur),snap=>{
-    const v=snap.val()||{};
-    times=Object.entries(v).map(([id,o])=>({id,t:o.t,d:o.d||0})).sort((a,b)=>a.d-b.d);
-    render();
-  });
+  if(pollTimer)clearInterval(pollTimer);
+  const version=++listenVersion;
+  const load=async()=>{
+    try{
+      const values=await workerRequest(timeEndpoint(cur));
+      if(version!==listenVersion)return;
+      times=Object.entries(values||{}).map(([id,o])=>({id,t:o.t,d:o.d||0})).sort((a,b)=>a.d-b.d);
+      render();
+    }catch(error){
+      if(version!==listenVersion)return;
+      times=[];render();
+      $("list").textContent="Unable to load times: "+error.message;
+    }
+  };
+  load();
+  pollTimer=setInterval(load,5000);
 }
 const mean=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
 const ao=n=>times.length>=n?mean(times.slice(-n).map(x=>x.t)):null;
@@ -242,10 +299,11 @@ function tabs(){
 }
 function authUI(){
   const a=$("auth");
-  if(!configured){a.innerHTML='<span style="color:var(--bad)">Firebase not configured yet – see README.</span>';return}
   if(me===cur){
     a.innerHTML=`<span style="color:var(--ok)">Signed in as ${cur} – your times save automatically.</span><button class="g" id="so">Sign out</button>`;
-    $("so").onclick=()=>signOut(auth);
+    $("so").onclick=()=>{
+      clearSession();me=null;tabs();authUI();render();listen();
+    };
   }else{
     a.innerHTML=`<span style="color:var(--mut)">${me?`Signed in as ${me}. `:""}Sign in as ${cur} to add/edit/delete:</span>
       <input id="pw" type="password" placeholder="Password" autocomplete="current-password" size="12">
@@ -254,9 +312,11 @@ function authUI(){
       const pw=$("pw").value;
       if(pw.length<6){msg("Password must be at least 6 characters.");return}
       try{
-        if(create)await createUserWithEmailAndPassword(auth,mail(cur),pw);
-        else await signInWithEmailAndPassword(auth,mail(cur),pw);
-        msg("");
+        const credentials=await workerRequest(create?"/auth/signup":"/auth/signin",{
+          method:"POST",body:{email:mail(cur),password:pw},authenticated:false
+        });
+        authSession={...credentials,email:mail(cur)};persistSession();me=cur;
+        tabs();authUI();render();await listen();msg("");trySave();
       }catch(e){
         msg(e.code==="auth/email-already-in-use"?`${cur} already has a password – use Sign in.`
           :e.code==="auth/invalid-credential"?"Wrong password (or no password set yet – use 'First time?').":e.message);
@@ -278,9 +338,9 @@ function render(){
     d.innerHTML=`<span>${times.length-i}</span><span>${fmt(x.t)}</span><small>${x.d?new Date(x.d).toLocaleString([], {dateStyle:"short",timeStyle:"short"}):""}</small>`;
     if(own){
       const e=document.createElement("button");e.textContent="✎";e.title="Edit";
-      e.onclick=()=>{const v=prompt("Edit time (e.g. 12.34 or 1:05.2):",fmt(x.t));if(v==null)return;const p=parse(v);if(p==null)return alert("Invalid time");update(ref(db,`times/${cur}/${x.id}`),{t:p}).catch(er=>alert(er.message));};
+      e.onclick=async()=>{const v=prompt("Edit time (e.g. 12.34 or 1:05.2):",fmt(x.t));if(v==null)return;const p=parse(v);if(p==null)return alert("Invalid time");try{await workerRequest(timeEndpoint(cur,x.id),{method:"PATCH",body:{t:p}});await listen()}catch(er){alert(er.message)}};
       const r=document.createElement("button");r.textContent="✕";r.title="Delete";
-      r.onclick=()=>{if(confirm(`Delete ${fmt(x.t)}?`))remove(ref(db,`times/${cur}/${x.id}`)).catch(er=>alert(er.message));};
+      r.onclick=async()=>{if(!confirm(`Delete ${fmt(x.t)}?`))return;try{await workerRequest(timeEndpoint(cur,x.id),{method:"DELETE"});await listen()}catch(er){alert(er.message)}};
       d.append(e,r);
     }
     $("list").append(d);
@@ -289,7 +349,7 @@ function render(){
 $("addbtn").onclick=()=>{
   const p=parse($("manual").value);
   if(p==null)return msg("Enter a valid time, e.g. 12.34 or 1:05.2");
-  save(cur,p);$("manual").value="";
+  save(cur,p).then(()=>$("manual").value="").catch(e=>msg("Save failed: "+e.message));
 };
 $("manual").onkeydown=e=>{if(e.key==="Enter")$("addbtn").click()};
 
@@ -319,10 +379,13 @@ for(const [title,faces] of notationGroups){
   controls.append(reset);group.append(controls);$("notation-groups").append(group);
 }
 
-if(configured)onAuthStateChanged(auth,u=>{
-  me=u?NAMES.find(n=>mail(n)===u.email)||null:null;
-  tabs();authUI();render();trySave();
-});
+async function restoreSession(){
+  if(authSession?.refreshToken){
+    try{await refreshSession()}catch{clearSession()}
+  }
+  me=authSession?NAMES.find(n=>mail(n)===String(authSession.email||"").toLowerCase())||null:null;
+  tabs();authUI();render();await listen();trySave();
+}
 
 /* ---------- videos ---------- */
 $("vids").innerHTML=[
@@ -332,7 +395,7 @@ $("vids").innerHTML=[
  ["Advanced method – 2-Look Permutation of the Last Layer (PLL) CFOP","f_Yor-ydZjs"]
 ].map(([t,id])=>`<div><h3>${t}</h3><div class="v"><iframe src="https://www.youtube.com/embed/${id}" title="${t}" loading="lazy" allowfullscreen></iframe></div></div>`).join("");
 
-newScramble();tabs();authUI();listen();
+newScramble();tabs();authUI();restoreSession();
 </script>
 </body>
 </html>
