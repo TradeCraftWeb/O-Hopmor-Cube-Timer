@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cube Timer</title>
+<style>
+:root{--bg:#14171c;--card:#1e232b;--fg:#eef1f5;--mut:#8b95a5;--acc:#4da3ff;--bad:#ff5d5d;--ok:#4cd07d}
+@media(prefers-color-scheme:light){:root{--bg:#f1f3f7;--card:#fff;--fg:#1a1e25;--mut:#667085}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:960px;margin:0 auto;padding:12px}
+h1{font-size:1.1rem;margin:4px 0 10px;color:var(--mut)}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:14px}
+#scr{font:600 1.35rem/1.5 ui-monospace,Menlo,Consolas,monospace;text-align:center;letter-spacing:.04em}
+#timer{font:700 min(22vw,9rem)/1.1 ui-monospace,Menlo,Consolas,monospace;text-align:center;padding:28px 0;cursor:pointer;user-select:none;touch-action:manipulation;border-radius:10px}
+#timer.run{color:var(--ok)}
+#img{text-align:center}#img svg{max-width:100%;height:auto}
+#msg{text-align:center;min-height:1.3em;color:var(--mut);font-size:.9rem}
+button,input{font:inherit;color:inherit}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer}
+button.g{background:transparent;color:var(--mut);border:1px solid var(--mut)}
+input{background:transparent;border:1px solid var(--mut);border-radius:8px;padding:7px 10px;min-width:0}
+#tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+#tabs button{background:transparent;color:var(--fg);border:1px solid var(--mut)}
+#tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+#stats div{background:var(--bg);border-radius:8px;padding:8px;text-align:center}
+#stats small{display:block;color:var(--mut)}#stats b{font-size:1.2rem}
+#list{max-height:260px;overflow-y:auto;border:1px solid var(--bg);border-radius:8px}
+.it{display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--bg)}
+.it span:nth-child(1){color:var(--mut);width:2.5em}.it span:nth-child(2){flex:1;font-family:ui-monospace,monospace;font-weight:600}
+.it small{color:var(--mut)}.it button{padding:2px 8px;background:transparent;color:var(--mut);border:1px solid var(--mut)}
+#vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+#vids h3{font-size:.95rem;margin:0 0 6px}
+.v{position:relative;padding-top:56.25%}.v iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>🧩 Cube Timer</h1>
+<div class="card">
+  <div id="scr"></div>
+  <div id="img"></div>
+  <div id="timer">0.00</div>
+  <div id="msg">Press space / tap / click the timer to start and stop</div>
+  <div style="text-align:center"><button class="g" id="newscr">New scramble</button></div>
+</div>
+
+<div class="card">
+  <div id="tabs"></div>
+  <div class="row" id="auth"></div>
+  <div id="stats"></div>
+  <div class="row" id="addrow">
+    <input id="manual" placeholder="Add time e.g. 12.34 or 1:05.2" size="26">
+    <button id="addbtn">Add</button>
+  </div>
+  <div id="list"></div>
+</div>
+
+<div class="card">
+  <div id="vids"></div>
+</div>
+</main>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getDatabase,ref,push,set,update,remove,onValue} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+/* ===== 1. PASTE YOUR FIREBASE CONFIG HERE (see README steps) ===== */
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+  projectId: "YOUR_PROJECT",
+  appId: "YOUR_APP_ID"
+};
+/* ================================================================ */
+
+const NAMES=["Julie","Rod","Alex","Katie","Chris","Hannah","Nick","Rachel"];
+const $=id=>document.getElementById(id);
+const configured=firebaseConfig.apiKey!=="YOUR_API_KEY";
+let db,auth;
+if(configured){const app=initializeApp(firebaseConfig);db=getDatabase(app);auth=getAuth(app);}
+
+let cur=NAMES[0], me=null, times=[], unsub=null, pending=null;
+const mail=n=>n.toLowerCase()+"@cubetimer.app";
+
+/* ---------- formatting ---------- */
+function fmt(ms){
+  if(ms==null||isNaN(ms))return "–";
+  const c=Math.floor(ms/10),s=Math.floor(c/100),cs=String(c%100).padStart(2,"0");
+  return s>=60?`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}.${cs}`:`${s}.${cs}`;
+}
+function parse(str){
+  const m=/^\s*(?:(\d+):)?(\d+(?:\.\d+)?)\s*$/.exec(str);
+  if(!m)return null;
+  const v=((+m[1]||0)*60+ +m[2])*1000;
+  return v>0?Math.round(v/10)*10:null;
+}
+
+/* ---------- scramble + cube image ---------- */
+const FACES=["U","D","R","L","F","B"],AX={U:1,D:1,R:0,L:0,F:2,B:2},SG={U:1,D:-1,R:1,L:-1,F:1,B:-1};
+function genScramble(){
+  const mv=[];
+  while(mv.length<20){
+    const f=FACES[Math.random()*6|0],l=mv[mv.length-1],p=mv[mv.length-2];
+    if(l&&f===l[0])continue;
+    if(l&&p&&AX[f]===AX[l[0]]&&AX[f]===AX[p[0]])continue;
+    mv.push(f+["","'","2"][Math.random()*3|0]);
+  }
+  return mv;
+}
+const rot=(v,k)=>k===0?[v[0],-v[2],v[1]]:k===1?[v[2],v[1],-v[0]]:[-v[1],v[0],v[2]];
+const COL={U:"#fff",D:"#fd0",F:"#0a5",B:"#26c",R:"#d22",L:"#f80"};
+function cubeState(moves){
+  const st=[];
+  for(const [k,s,c] of [[1,1,"U"],[1,-1,"D"],[2,1,"F"],[2,-1,"B"],[0,1,"R"],[0,-1,"L"]])
+    for(let i=-1;i<2;i++)for(let j=-1;j<2;j++){
+      const o=[0,1,2].filter(a=>a!==k),p=[0,0,0],n=[0,0,0];
+      p[k]=s;n[k]=s;p[o[0]]=i;p[o[1]]=j;st.push({p,n,c});
+    }
+  for(const m of moves){
+    const f=m[0],k=AX[f],s=SG[f],q=m[1]==="'"?3:m[1]==="2"?2:1,reps=q*(s===1?3:1);
+    for(const t of st)if(t.p[k]===s)for(let r=0;r<reps;r++){t.p=rot(t.p,k);t.n=rot(t.n,k);}
+  }
+  return st;
+}
+function cubeSVG(moves){
+  const S=14,pos={U:[1,0],L:[0,1],F:[1,1],R:[2,1],B:[3,1],D:[1,2]};
+  let out="";
+  for(const t of cubeState(moves)){
+    const [x,y,z]=t.p,n=t.n;let f,c,r;
+    if(n[1]===1){f="U";c=x+1;r=z+1}else if(n[1]===-1){f="D";c=x+1;r=1-z}
+    else if(n[2]===1){f="F";c=x+1;r=1-y}else if(n[2]===-1){f="B";c=1-x;r=1-y}
+    else if(n[0]===1){f="R";c=1-z;r=1-y}else{f="L";c=z+1;r=1-y}
+    out+=`<rect x="${(pos[f][0]*3+c)*S+2}" y="${(pos[f][1]*3+r)*S+2}" width="${S-1}" height="${S-1}" rx="2" fill="${COL[t.c]}" stroke="#333" stroke-width=".6"/>`;
+  }
+  return `<svg viewBox="0 0 ${12*S+4} ${9*S+4}" width="${12*S*1.5}">${out}</svg>`;
+}
+function newScramble(){const m=genScramble();$("scr").textContent=m.join(" ");$("img").innerHTML=cubeSVG(m);}
+
+/* ---------- timer ---------- */
+let running=false,t0=0,raf=0,ignoreUp=false,downOnTimer=false;
+const tEl=$("timer"),msg=t=>$("msg").textContent=t;
+function tick(){tEl.textContent=fmt(performance.now()-t0);raf=requestAnimationFrame(tick);}
+function start(){running=true;t0=performance.now();tEl.classList.add("run");msg("Solving… press space / tap to stop");tick();}
+function stop(){
+  running=false;cancelAnimationFrame(raf);tEl.classList.remove("run");
+  const ms=Math.round((performance.now()-t0)/10)*10;
+  tEl.textContent=fmt(ms);
+  pending={ms,name:cur};trySave();newScramble();
+}
+function trySave(){
+  if(!pending)return;
+  if(me===pending.name){
+    save(pending.name,pending.ms);msg(`Saved ${fmt(pending.ms)} for ${pending.name} ✔`);pending=null;
+  }else msg(`Time ${fmt(pending.ms)} not saved – sign in as ${pending.name} below to save it.`);
+}
+const typing=e=>/INPUT|TEXTAREA/.test(e.target.tagName);
+addEventListener("keydown",e=>{
+  if(e.code!=="Space"||typing(e))return;
+  e.preventDefault();if(e.repeat)return;
+  if(running){stop();ignoreUp=true;}
+});
+addEventListener("keyup",e=>{
+  if(e.code!=="Space"||typing(e))return;
+  e.preventDefault();
+  if(ignoreUp)ignoreUp=false;else if(!running)start();
+});
+addEventListener("pointerdown",e=>{
+  if(running){e.preventDefault();stop();ignoreUp=true;}
+  else downOnTimer=tEl.contains(e.target);
+});
+addEventListener("pointerup",()=>{
+  if(ignoreUp){ignoreUp=false;return}
+  if(downOnTimer&&!running)start();
+  downOnTimer=false;
+});
+$("newscr").onclick=newScramble;
+
+/* ---------- database ---------- */
+const col=n=>ref(db,"times/"+n);
+const save=(n,ms)=>set(push(col(n)),{t:ms,d:Date.now()}).catch(e=>msg("Save failed: "+e.message));
+function listen(){
+  if(unsub)unsub();
+  if(!configured){render();return}
+  unsub=onValue(col(cur),snap=>{
+    const v=snap.val()||{};
+    times=Object.entries(v).map(([id,o])=>({id,t:o.t,d:o.d||0})).sort((a,b)=>a.d-b.d);
+    render();
+  });
+}
+const mean=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
+const ao=n=>times.length>=n?mean(times.slice(-n).map(x=>x.t)):null;
+
+/* ---------- UI ---------- */
+function tabs(){
+  $("tabs").innerHTML="";
+  for(const n of NAMES){
+    const b=document.createElement("button");
+    b.textContent=n+(me===n?" ✓":"");b.className=n===cur?"on":"";
+    b.onclick=()=>{cur=n;tabs();authUI();listen();};
+    $("tabs").append(b);
+  }
+}
+function authUI(){
+  const a=$("auth");
+  if(!configured){a.innerHTML='<span style="color:var(--bad)">Firebase not configured yet – see README.</span>';return}
+  if(me===cur){
+    a.innerHTML=`<span style="color:var(--ok)">Signed in as ${cur} – your times save automatically.</span><button class="g" id="so">Sign out</button>`;
+    $("so").onclick=()=>signOut(auth);
+  }else{
+    a.innerHTML=`<span style="color:var(--mut)">${me?`Signed in as ${me}. `:""}Sign in as ${cur} to add/edit/delete:</span>
+      <input id="pw" type="password" placeholder="Password" autocomplete="current-password" size="12">
+      <button id="si">Sign in</button><button class="g" id="su">First time? Set password</button>`;
+    const go=async create=>{
+      const pw=$("pw").value;
+      if(pw.length<6){msg("Password must be at least 6 characters.");return}
+      try{
+        if(create)await createUserWithEmailAndPassword(auth,mail(cur),pw);
+        else await signInWithEmailAndPassword(auth,mail(cur),pw);
+        msg("");
+      }catch(e){
+        msg(e.code==="auth/email-already-in-use"?`${cur} already has a password – use Sign in.`
+          :e.code==="auth/invalid-credential"?"Wrong password (or no password set yet – use 'First time?').":e.message);
+      }
+    };
+    $("si").onclick=()=>go(false);$("su").onclick=()=>go(true);
+    $("pw").onkeydown=e=>{if(e.key==="Enter")go(false)};
+  }
+  $("addrow").style.display=me===cur?"flex":"none";
+}
+function render(){
+  const all=times.map(x=>x.t);
+  const st=[["Best",all.length?Math.min(...all):null],["Mean",mean(all)],["AO10",ao(10)],["AO30",ao(30)]];
+  $("stats").innerHTML=st.map(([k,v])=>`<div><small>${k}</small><b>${fmt(v)}</b></div>`).join("");
+  const own=me===cur;
+  $("list").innerHTML=times.length?"":'<div class="it"><span></span><span>No times yet</span></div>';
+  [...times].reverse().forEach((x,i)=>{
+    const d=document.createElement("div");d.className="it";
+    d.innerHTML=`<span>${times.length-i}</span><span>${fmt(x.t)}</span><small>${x.d?new Date(x.d).toLocaleString([], {dateStyle:"short",timeStyle:"short"}):""}</small>`;
+    if(own){
+      const e=document.createElement("button");e.textContent="✎";e.title="Edit";
+      e.onclick=()=>{const v=prompt("Edit time (e.g. 12.34 or 1:05.2):",fmt(x.t));if(v==null)return;const p=parse(v);if(p==null)return alert("Invalid time");update(ref(db,`times/${cur}/${x.id}`),{t:p}).catch(er=>alert(er.message));};
+      const r=document.createElement("button");r.textContent="✕";r.title="Delete";
+      r.onclick=()=>{if(confirm(`Delete ${fmt(x.t)}?`))remove(ref(db,`times/${cur}/${x.id}`)).catch(er=>alert(er.message));};
+      d.append(e,r);
+    }
+    $("list").append(d);
+  });
+}
+$("addbtn").onclick=()=>{
+  const p=parse($("manual").value);
+  if(p==null)return msg("Enter a valid time, e.g. 12.34 or 1:05.2");
+  save(cur,p);$("manual").value="";
+};
+$("manual").onkeydown=e=>{if(e.key==="Enter")$("addbtn").click()};
+
+if(configured)onAuthStateChanged(auth,u=>{
+  me=u?NAMES.find(n=>mail(n)===u.email)||null:null;
+  tabs();authUI();render();trySave();
+});
+
+/* ---------- videos ---------- */
+$("vids").innerHTML=[
+ ["Beginner's method","7Ron6MN45LY"],
+ ["Advanced method – First 2 Layers (F2L) CFOP","Ar_Zit1VLG0"],
+ ["Advanced method – 2-Look Orientation of the Last Layer (OLL) CFOP","GhmYBgLoQQg"],
+ ["Advanced method – 2-Look Permutation of the Last Layer (PLL) CFOP","f_Yor-ydZjs"]
+].map(([t,id])=>`<div><h3>${t}</h3><div class="v"><iframe src="https://www.youtube.com/embed/${id}" title="${t}" loading="lazy" allowfullscreen></iframe></div></div>`).join("");
+
+newScramble();tabs();authUI();listen();
+</script>
+</body>
+</html>
