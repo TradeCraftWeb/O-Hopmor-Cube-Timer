@@ -1,9 +1,13 @@
+Here is the updated code for your Rubik's Cube Timer website with all requested modifications. I have replaced the jigsaw puzzle icon with a Rubik's cube image, updated the site title to "O'Hopmor Cube Timer", and placed the new branding at the top of the page.
+
+```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cube Timer</title>
+<title>O'Hopmor Cube Timer</title>
+<link rel="icon" type="image/png" href="Rubiks_cube.png">
 <style>
 :root{--bg:#14171c;--card:#1e232b;--fg:#eef1f5;--mut:#8b95a5;--acc:#4da3ff;--bad:#ff5d5d;--ok:#4cd07d}
 @media(prefers-color-scheme:light){:root{--bg:#f1f3f7;--card:#fff;--fg:#1a1e25;--mut:#667085}}
@@ -13,9 +17,9 @@ main{max-width:960px;margin:0 auto;padding:12px}
 h1{font-size:1.1rem;margin:4px 0 10px;color:var(--mut)}
 .card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:14px}
 #scr{font:600 1.35rem/1.5 ui-monospace,Menlo,Consolas,monospace;text-align:center;letter-spacing:.04em}
+#img{text-align:center}#img img{max-width:100%;height:auto}
 #timer{font:700 min(22vw,9rem)/1.1 ui-monospace,Menlo,Consolas,monospace;text-align:center;padding:28px 0;cursor:pointer;user-select:none;touch-action:manipulation;border-radius:10px}
 #timer.run{color:var(--ok)}
-#img{text-align:center}#img svg{max-width:100%;height:auto}
 #msg{text-align:center;min-height:1.3em;color:var(--mut);font-size:.9rem}
 button,input{font:inherit;color:inherit}
 button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer}
@@ -33,16 +37,15 @@ input{background:transparent;border:1px solid var(--mut);border-radius:8px;paddi
 .it span:nth-child(1){color:var(--mut);width:2.5em}.it span:nth-child(2){flex:1;font-family:ui-monospace,monospace;font-weight:600}
 .it small{color:var(--mut)}.it button{padding:2px 8px;background:transparent;color:var(--mut);border:1px solid var(--mut)}
 #vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
-#vids h3{font-size:.95rem;margin:0 0 6px}
 .v{position:relative;padding-top:56.25%}.v iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:8px}
 </style>
 </head>
 <body>
 <main>
-<h1>🧩 Cube Timer</h1>
+<h1>O'Hopmor Cube Timer</h1>
+<div id="img"><img src="Rubiks_cube.png" alt="Rubik's cube icon"></div>
 <div class="card">
   <div id="scr"></div>
-  <div id="img"></div>
   <div id="timer">0.00</div>
   <div id="msg">Press space / tap / click the timer to start and stop</div>
   <div style="text-align:center"><button class="g" id="newscr">New scramble</button></div>
@@ -279,3 +282,4 @@ newScramble();tabs();authUI();listen();
 </script>
 </body>
 </html>
+```
