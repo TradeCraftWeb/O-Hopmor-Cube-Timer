@@ -38,6 +38,15 @@ input{background:transparent;border:1px solid var(--mut);border-radius:8px;paddi
 #vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
 #vids h3{font-size:.95rem;margin:0 0 6px}
 .v{position:relative;padding-top:56.25%}.v iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:8px}
+#notation-title{margin:0 0 18px;color:var(--fg)}
+#notation-groups{display:grid;gap:24px}
+.notation-group{text-align:center;border:1px solid var(--mut);border-radius:8px;padding:14px}
+.notation-group h3{font-size:.95rem;margin:0 0 8px}
+.notation-buttons{width:min(100%,352px);margin:0 auto}
+.notation-buttons twisty-player{display:grid;width:150px;height:150px;margin:0 auto 15px}
+.notation-row{display:flex;justify-content:center;gap:clamp(4px,1.5vw,12px);margin:0 0 15px}
+.notation-move{flex:1;width:40px;max-width:40px;min-width:0;height:40px;padding:0;background:var(--bg);color:var(--fg);border:1px solid var(--mut);border-radius:4px;line-height:40px}
+.notation-reset{margin-top:0}
 </style>
 </head>
 <body>
@@ -65,14 +74,33 @@ input{background:transparent;border:1px solid var(--mut);border-radius:8px;paddi
 <div class="card">
   <div id="vids"></div>
 </div>
+
+<section class="card" id="notation" aria-labelledby="notation-title">
+  <h2 id="notation-title">Cube Notation</h2>
+  <p>To scramble, hold a solved cube with the white face on top and the green face at the front, then follow the scramble algorithm provided.</p>
+  <p>Algorithms are a sequence of cube movements, using a notation of six main letters:</p>
+  <ul>
+    <li><strong>U</strong> = Up</li>
+    <li><strong>D</strong> = Down</li>
+    <li><strong>L</strong> = Left</li>
+    <li><strong>R</strong> = Right</li>
+    <li><strong>F</strong> = Front</li>
+    <li><strong>B</strong> = Back</li>
+  </ul>
+  <p>Each letter tells you to move that face clockwise by 90 degrees.</p>
+  <p>An apostrophe after a letter (L' or U') tells you to move that face anticlockwise instead, and 2 after a letter (like R2) tells you to move that face by 180 degrees.</p>
+  <p>Use the animations below to see how each of the cube notations affect the cube.</p>
+  <div id="notation-groups"></div>
+</section>
 </main>
 
 <script type="module">
+import "https://cdn.cubing.net/v0/js/cubing/twisty";
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getDatabase,ref,push,set,update,remove,onValue} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-/* ===== 1. PASTE YOUR FIREBASE CONFIG HERE (see README steps) ===== */
+/* ===== FIREBASE CONFIG ===== */
 const firebaseConfig = {
   apiKey: "AIzaSyCBaWByAJnLLnR-NVqSaIa7VXlgVW6pf3I",
   authDomain: "o-hopmore-cube-timer.firebaseapp.com",
@@ -264,6 +292,32 @@ $("addbtn").onclick=()=>{
   save(cur,p);$("manual").value="";
 };
 $("manual").onkeydown=e=>{if(e.key==="Enter")$("addbtn").click()};
+
+const notationGroups=[
+  ["Face turns","UDLRFB"],
+  ["Rotations and slice turns","xyzMES"],
+  ["Wide turns","udlrfb"]
+];
+for(const [title,faces] of notationGroups){
+  const group=document.createElement("section");group.className="notation-group";
+  const heading=document.createElement("h3");heading.textContent=title;group.append(heading);
+  const controls=document.createElement("div");controls.className="notation-buttons";
+  const player=document.createElement("twisty-player");
+  for(const [key,value] of Object.entries({"experimental-setup-alg":"y",visualization:"PG3D","hint-facelets":"none",background:"none","control-panel":"none","experimental-drag-input":"none"}))player.setAttribute(key,value);
+  controls.append(player);
+  for(const suffix of ["","'","2"]){
+    const row=document.createElement("div");row.className="notation-row";
+    for(const face of faces){
+      const button=document.createElement("button");button.type="button";button.className="notation-move";button.textContent=face+suffix;
+      button.addEventListener("click",()=>player.experimentalAddMove(button.textContent));
+      row.append(button);
+    }
+    controls.append(row);
+  }
+  const reset=document.createElement("button");reset.type="button";reset.className="notation-reset";reset.textContent="Reset";
+  reset.addEventListener("click",()=>{player.alg=""});
+  controls.append(reset);group.append(controls);$("notation-groups").append(group);
+}
 
 if(configured)onAuthStateChanged(auth,u=>{
   me=u?NAMES.find(n=>mail(n)===u.email)||null:null;
